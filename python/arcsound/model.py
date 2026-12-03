@@ -1,8 +1,12 @@
 """Arc Sound reference implementation (numpy only). The C library (src/arcsound.c) follows this file step for step.
 
-Pipeline: 16 kHz mono PCM -> log-mel (64 bins, 100 frames/s) -> causal conv stem (10 frames/s) -> streaming encoder
-(recurrent blocks with carried state) -> causal local attention -> per-category presence / onset / offset
-probabilities at 10 frames/s -> event decoder (start, end, category, score).
+Pipeline: 16 kHz mono PCM -> log-mel (64 bins, 100 frames/s) -> causal conv stem (10 frames/s) [+ road-camera
+features, audio-visual models] -> streaming encoder (recurrent blocks with carried state) -> causal local attention ->
+per-category presence / onset / offset probabilities at 10 frames/s -> event decoder (start, end, category, score).
+
+Audio-visual models (meta "video"): vis is a (T10, dim + 1) array per 10 Hz frame: the visual features (motion, cut
+pulse, replay hint, 384-d image embedding; see arcsound.video) and a presence channel (1 = camera frame available).
+vis=None is the audio-only path.
 """
 from __future__ import annotations
 
@@ -21,9 +25,10 @@ def load_safetensors(path):
     for k, v in hdr.items():
         if k == "__metadata__":
             continue
-        assert v["dtype"] == "F32", (k, v["dtype"])
+        assert v["dtype"] in ("F32", "F16"), (k, v["dtype"])
         a, b = v["data_offsets"]
-        out[k] = np.frombuffer(raw[base + a:base + b], dtype="<f4").reshape(v["shape"]).copy()
+        dt = "<f4" if v["dtype"] == "F32" else "<f2"
+        out[k] = np.frombuffer(raw[base + a:base + b], dtype=dt).reshape(v["shape"]).astype(np.float32)
     return out
 
 
@@ -96,8 +101,19 @@ class ArcSound:
         self.meta = json.load(open(d / "arcsound_meta.json"))
         self.cats = self.meta["categories"]
 
-    def probs(self, mel):
-        """(T100, n_mels) log-mel -> P, O, F (T10, C) presence / onset / offset probabilities."""
+    @property
+    def has_video(self):
+        return bool(self.meta.get("video"))
+
+    def decode_meta(self, video):
+        """meta with the decode block for this mode: video streams use "decode", audio-only "decode_audio" if present"""
+        if not video and self.meta.get("decode_audio"):
+            return dict(self.meta, decode=self.meta["decode_audio"])
+        return self.meta
+
+    def probs(self, mel, vis=None):
+        """(T100, n_mels) log-mel [, (T10, dim + 1) visual features + presence] -> P, O, F (T10, C) presence / onset /
+        offset probabilities."""
         W, mt = self.W, self.meta; eps, D = mt["rms_eps"], mt["d_model"]
         x = ((mel - W["fe.mean"]) / W["fe.std"]).astype(np.float32)
         x = np.pad(x, ((2, 0), (1, 1)))[None]                                   # time: past only
@@ -105,6 +121,13 @@ class ArcSound:
         x = gelu(conv2d(np.pad(x, ((0, 0), (4, 0), (1, 1))), W["stem.c2.w"], W["stem.c2.b"], (5, 2)))
         Ch, T, M = x.shape
         h = lin(x.transpose(1, 0, 2).reshape(T, Ch * M), W["stem.proj.w"], W["stem.proj.b"])
+        if vis is not None:       # video fusion: stem output += gate * MLP([standardised features * presence, presence])
+            assert self.has_video, "this model has no video input"
+            v = np.zeros((T, vis.shape[1]), np.float32); n = min(T, len(vis)); v[:n] = vis[:n]
+            pr = v[:, -1:]
+            vn = np.concatenate([(v[:, :-1] - W["vis.mean"]) / W["vis.std"] * pr, pr], 1).astype(np.float32)
+            e = lin(gelu(lin(vn, W["vis.in1.w"], W["vis.in1.b"])), W["vis.in2.w"], W["vis.in2.b"])
+            h = h + W["vis.gate"] * e
         h = lin(layernorm(h, W["enc.in_norm.w"], W["enc.in_norm.b"], mt["ln_eps"]), W["enc.in.w"], W["enc.in.b"])
         H = D // mt["head_dim"]; N, Pd = mt["d_state"], mt["head_dim"]
         for i in range(mt["n_layers"]):
@@ -149,25 +172,27 @@ class ArcSound:
         z = sigmoid(lin(h, W["head.w"], W["head.b"])); C = len(self.cats)
         return z[:, :C], z[:, C:2 * C], z[:, 2 * C:]
 
-    def events(self, pcm):
+    def events(self, pcm, vis=None):
         mel = logmel(pcm, self.W, self.meta)
-        P, O, F = self.probs(mel)
-        return decode(P, O, F, self.meta, silence(pcm, self.meta["decode"]["silence_db"]))
+        P, O, F = self.probs(mel, vis)
+        mt = self.decode_meta(vis is not None)
+        return decode(P, O, F, mt, silence(pcm, mt["decode"]["silence_db"]))
 
 
 def decode(P, O, F, meta, sil=None):
-    """Hysteresis per category on 3-frame-smoothed presence, gap merge, minimum duration (decode.per_cat overrides gap /
-    min_dur per category), then onset / offset
-    refinement from the boundary heads for impulsive categories. Times in seconds (10 frames/s)."""
+    """Hysteresis per category on smoothed presence (centred moving average, decode.smooth frames), gap merge, minimum
+    duration, then onset / offset refinement from the boundary heads for impulsive categories. decode.per_cat overrides
+    off_ratio / smooth / min_dur / gap / refine per category. Times in seconds (10 frames/s)."""
     dc = meta["decode"]; cats = meta["categories"]; imp = set(meta["impulsive"]); T = len(P)
     if sil is not None:
         P = P.copy(); m = sil[:T]; P[: len(m)][m] = 0
     ev = []
     for j, c in enumerate(cats):
-        on = dc["on"][c]; off = dc["off_ratio"] * on
         pc = (dc.get("per_cat") or {}).get(c) or {}
+        on = dc["on"][c]; off = pc.get("off_ratio", dc.get("off_ratio", 0.6)) * on
         gap, min_dur = pc.get("gap", dc["gap"]), pc.get("min_dur", dc["min_dur"])
-        p = np.convolve(P[:, j], np.ones(3) / 3, "same")
+        w = int(pc.get("smooth", dc.get("smooth", 3))); refine = pc.get("refine", c in imp)
+        p = np.convolve(P[:, j], np.ones(w) / w, "same") if w > 1 else P[:, j].astype(np.float64)
         segs, act, t0 = [], False, 0
         for t in range(T + 1):
             v = p[t] if t < T else 0
@@ -185,7 +210,7 @@ def decode(P, O, F, meta, sil=None):
             if (b - a) / 10 < min_dur:
                 continue
             s, e = a / 10, b / 10
-            if c in imp:
+            if refine:
                 lo, hi = max(a - 10, 0), min(a + 10, T)
                 if O[lo:hi, j].max() > 0.3:
                     s = (lo + int(O[lo:hi, j].argmax())) / 10
