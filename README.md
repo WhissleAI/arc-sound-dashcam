@@ -1,8 +1,9 @@
-# arc-sound-dashcam: Arc Sound for dashcams and car cabins
+# arc-sound-dashcam: Arc Sound 2.0 for dashcams and car cabins (audio + road camera)
 
 **Arc Sound** marks when sounds start and end in dashcam and in-cabin audio, and what they are: crashes, horns, sirens,
-skids, glass, shouts and more, as a live timeline. Since 2.0 it can also **watch the road camera**: the same model,
-given camera frames, hears better (see [Accuracy](#accuracy)). This repository has the inference code:
+skids, glass, shouts and more, as a live timeline. **Version 2.0 is audio-visual**: give it the road camera too and
+the same model hears better (mean event F1 0.340 → 0.372 on 63 held-out dashcam videos). Without a camera it runs as
+an audio model, as before. This repository has the inference code:
 
 - **`libarcsound`**: a native C library (C99 + libm, no other dependencies; OpenMP optional) with a streaming API.
   You push PCM in any chunk size, and camera frames if you have them, and get events back.
@@ -15,6 +16,29 @@ The sound model is small (2.0 M parameters, 8 MB in float32) and causal: it neve
 small boards such as the Raspberry Pi. The audio-visual mode adds an image encoder (DINOv2-small, 22 M parameters,
 43 MB in float16) that runs 5 times per second; that needs a desktop-class CPU or a fast ARM board
 (see [Performance](#performance)).
+
+## What's new in 2.0
+
+| test-v2: 63 held-out dashcam videos, 2,913 verified events | mean event F1 |
+|---|---|
+| 1.4 (audio) | 0.315 |
+| 2.0, audio only | 0.340 |
+| **2.0, audio + road camera** | **0.372** |
+
+Every model scored the same way, with thresholds tuned two-fold on the scored videos; confidence intervals and the
+public test set are in [Accuracy](#accuracy).
+
+- **Audio-visual mode.** Push camera frames (any size; 10 frames/s is enough) next to the audio. The library measures
+  motion and shot cuts and, 5 times per second, runs an image encoder (DINOv2-small, in plain C) on the frame; a learned
+  gate adds what it sees to the sound features. A stalled or covered camera never stalls the sound timeline.
+- **What the camera helps** (test-v2, audio only → with camera): water 0.07 → 0.35, thunder 0.06 → 0.20, glass
+  breaking 0.12 → 0.20, wind/rain 0.49 → 0.57, tyre skids 0.37 → 0.43. **What it costs:** crashes, 0.55 → 0.43
+  (fewer false alarms but more misses), and the whole-incident span, 0.54 → 0.49.
+- **One model file, two modes.** Audio-only streams run exactly as an audio model (Raspberry Pi class); camera streams
+  add the image encoder. `demo/` runs both side by side in the browser.
+- **19 categories:** `debris` is folded into `crash_impact` and `vehicle_pass` into `traffic`.
+- Per-category decoder settings, a Python binding for the C library (`arcsound.capi`), and [`eval/`](eval/README.md)
+  to score any model on the public test set.
 
 ## Categories
 
@@ -197,29 +221,128 @@ thread at a time.
 
 ## Accuracy
 
-Mean event F1 over the 19 categories on **test-v2** (63 dashcam videos, 2,913 human-verified events) and **test-v1**
-(the public set above), scored the same way for every model: per-category thresholds tuned two-fold on the scored
+### Held-out dashcam videos (test-v2)
+
+Mean event F1 over the 19 categories on **test-v2**: 63 dashcam videos (2,913 human-verified events) that no model
+saw in training or tuning. Every model is scored the same way: per-category thresholds tuned two-fold on the scored
 videos. 95% intervals are paired bootstrap over videos (2,000 replicates).
 
-| model | test-v2 | test-v1 |
+| model | mean event F1 |
+|---|---|
+| 1.4 (audio) | 0.315 |
+| **2.0, audio only** | **0.340** (+0.025 vs 1.4, 95% CI −0.006 to +0.047) |
+| **2.0, audio + camera** | **0.372** (+0.032 vs audio only, 95% CI +0.003 to +0.044) |
+
+With the decoder settings that ship in `model/arcsound_meta.json` (tuned on a development split, used for both modes):
+0.384 with the camera, 0.338 without.
+
+Per category, 2.0 (F1; event categories: 1 s onset collar; continuous ones: 1 s segments):
+
+| category | reference events / seconds | audio only | audio + camera |
+|---|---|---|---|
+| `crash_impact` | 200 | 0.55 | 0.43 |
+| `glass_break` | 21 | 0.12 | **0.20** |
+| `tire_skid` | 19 | 0.37 | **0.43** |
+| `horn` | 218 | 0.62 | **0.64** |
+| `siren` | 43 | 0.33 | **0.34** |
+| `alarm_beep` | 159 | 0.50 | 0.47 |
+| `train` | 76 | 0.29 | **0.33** |
+| `scream_shout` | 171 | 0.32 | **0.36** |
+| `dog` | 59 | 0.12 | 0.09 |
+| `door` | 44 | 0.28 | **0.29** |
+| `click_mech` | 209 | 0.27 | **0.29** |
+| `engine` | 567 | 0.25 | 0.24 |
+| `traffic` | 11,302 | 0.62 | 0.61 |
+| `thunder` | 22 | 0.06 | **0.20** |
+| `water` | 45 | 0.07 | **0.35** |
+| `wind_rain` | 4,477 | 0.49 | **0.57** |
+| `music` | 4,876 | 0.52 | **0.53** |
+| `hum` | 108 | 0.14 | **0.19** |
+| `incident` | 146 | 0.54 | 0.49 |
+
+In loud music or cabin noise (0 dB) scores roughly halve, and false alerts double.
+
+### Public test set (test-v1, audio only)
+
+[WhissleAI/arc-sound-dashcam-test-v1](https://huggingface.co/datasets/WhissleAI/arc-sound-dashcam-test-v1): 37 real
+dashcam recordings (9.1 h, 5.3 h reviewed). It has no video, so this measures the audio-only mode. Scored with the
+dataset card's metric by the scripts in [`eval/`](eval/README.md), on 2.0's 19 categories; anyone can reproduce it.
+
+| system | thresholds tuned two-fold | shipped settings |
 |---|---|---|
-| 1.4 (audio) | 0.315 | 0.367 |
-| **2.0, audio only** | **0.340** (+0.025, 95% CI −0.006 to +0.047 vs 1.4) | **0.376** |
-| **2.0, audio + camera** | **0.372** (+0.032, 95% CI +0.003 to +0.044 vs audio only) | **0.399** |
+| **Arc Sound 2.0** | **0.349** | 0.385 |
+| Arc Sound 1.4 | 0.337 (2.0 − 1.4: +0.011, CI −0.014 to +0.031) | 0.407 (−0.022, CI −0.050 to +0.008) |
+| [AST](https://huggingface.co/MIT/ast-finetuned-audioset-10-10-0.4593) (AudioSet, mapped) | 0.211 (2.0 − AST: +0.138, CI +0.084 to +0.171) | – |
 
-With the decoder settings that ship in `arcsound_meta.json` (tuned on the development split, used for both modes):
-test-v2 0.384 with the camera and 0.338 without; test-v1 0.422 and 0.371.
+On test-v1 without the camera, 2.0 and 1.4 are level; 2.0's gains are on the larger test-v2 set and with the camera.
+Arc Sound's median onset error is 0.1 s, AST's 0.6-0.7 s. (Our training scorer, which also has the source videos,
+gives test-v1 0.367 for 1.4, 0.376 for 2.0 audio only and 0.399 with the camera.)
 
-The test-v1 column above comes from our training scorer, which also has the source videos (for the camera rows).
-**Reproducible from the public dataset alone** (audio only, the dataset card's metric, [`eval/`](eval/README.md)):
-2.0 scores 0.349 and 1.4 0.337 with thresholds tuned two-fold (difference +0.011, 95% CI −0.014 to +0.031: level),
-and 0.385 vs 0.407 with each model's shipped settings (−0.022, CI −0.050 to +0.008). AST, an AudioSet model, scores
-0.211 under the same scoring. On test-v1 without the camera, 2.0 and 1.4 are therefore level; 2.0's gains show on
-test-v2 and with the camera.
+<details>
+<summary>Earlier comparison with eight open sound models (version 1.4, 21 categories)</summary>
 
-Strongest categories with the camera (test-v2): horn 0.64, traffic 0.61, wind/rain 0.57, music 0.53, incident 0.49.
-Weakest: dog 0.09, hum 0.19, glass_break 0.20, thunder 0.20. In loud music or cabin noise (0 dB) scores roughly halve,
-and false alerts double.
+Run with 1.4 on the test set's original 21 categories (before `debris` and `vehicle_pass` were folded in); not rerun
+for 2.0. On the public scripts above, 2.0 and 1.4 are level on this set.
+
+Evaluated on [WhissleAI/arc-sound-dashcam-test-v1](https://huggingface.co/datasets/WhissleAI/arc-sound-dashcam-test-v1):
+37 real dashcam recordings (9.1 h, 5.3 h reviewed), annotated by category with start and end times. The scores follow
+the dataset card's protocol: event F1 with a 1 s onset collar for event categories, 1 s segment F1 for continuous ones,
+mean over categories with at least 5 reference events, scored only inside the reviewed spans.
+
+We ran openly available sound models through exactly the same scoring. Their AudioSet classes were mapped to the 21
+categories (for example `Vehicle horn, car horn, honking` -> `horn`; AudioSet Strong's renamed classes such as
+`Tire squeal, skidding` and `Glass shatter` included), every system went through the same event decoder, and every
+system's per-category thresholds were chosen by two-fold cross-validation on the test clips (tune on one half, score
+the other, swap), as the dataset card asks. The audio language model gives no scores, so its answers are used as-is.
+
+| Model | Params | How it was run | All 37 clips | 31 clips (no crash-compilation channel) | 11 clips (held-out channel) | Clip tagging F1 | Median onset error |
+|---|---|---|---|---|---|---|---|
+| **Arc Sound Dashcam 1.4** | 1.9 M | streaming, causal, on-device | **0.358** | **0.301** | **0.375** | **0.625** | **0.1 s** |
+| [ATST-Frame, PretrainedSED](https://github.com/fschmid56/PretrainedSED) | 86 M | frame-level, AudioSet Strong, 10 s chunks | 0.259 | 0.265 | 0.307 | 0.621 | 0.2 s |
+| [BEATs, PretrainedSED](https://github.com/fschmid56/PretrainedSED) | 91 M | frame-level, AudioSet Strong, 10 s chunks | 0.224 | 0.242 | 0.266 | 0.588 | 0.2 s |
+| [frame_mn10, PretrainedSED](https://github.com/fschmid56/PretrainedSED) | 3.8 M | frame-level, AudioSet Strong, 10 s chunks | 0.220 | 0.235 | 0.312 | 0.606 | 0.2 s |
+| [frame_mn06, PretrainedSED](https://github.com/fschmid56/PretrainedSED) | 1.6 M | frame-level, AudioSet Strong, 10 s chunks | 0.219 | 0.221 | 0.298 | 0.592 | 0.2 s |
+| [AST (AudioSet)](https://huggingface.co/MIT/ast-finetuned-audioset-10-10-0.4593) | 87 M | clip tagger, 2 s window centred on each 0.1 s | 0.218 | 0.229 | 0.310 | 0.576 | 0.8 s |
+| [PANNs CNN14](https://github.com/qiuqiangkong/audioset_tagging_cnn) | 81 M | frame-wise output (Cnn14_DecisionLevelMax) | 0.214 | 0.209 | 0.303 | 0.564 | 0.4 s |
+| [EfficientAT mn04](https://github.com/fschmid56/EfficientAT) | 1.0 M | clip tagger, 2 s window centred on each 0.1 s | 0.199 | 0.193 | 0.312 | 0.546 | 0.8 s |
+| [Qwen2.5-Omni-7B (audio language model)](https://huggingface.co/Qwen/Qwen2.5-Omni-7B) | 7 B | prompted with the 21 categories, one answer per 5 s window | 0.130 | 0.147 | 0.175 | 0.551 | 5 s windows |
+
+- Arc Sound Dashcam scores **0.358**, 0.10 above the strongest other model
+  (ATST-Frame, 0.259), with a fraction of the parameters and while running causally on one CPU core.
+- AudioSet has no class for a whole crash sequence, so the other models score 0 on `incident`. Leaving `incident` out,
+  Arc Sound Dashcam scores 0.351 against 0.272 for the best other model.
+- *Clip tagging F1*: does the category occur anywhere in the reviewed audio of a clip. Most models are close here;
+  the difference is in finding road events at the moment they happen.
+- *Median onset error*: for matched events, how far the detected start is from the reference start.
+- Two independent human reviews of the same audio agree at roughly 0.55 to 0.8 F1 per category, which bounds the score
+  any system can be expected to reach on this set.
+
+Per category on all 37 clips (F1; categories with at least 5 reference events):
+
+| Category | Reference events | Arc Sound Dashcam | ATST-Frame | BEATs |
+|---|---|---|---|---|
+| `crash_impact` | 192 | **0.56** | 0.23 | 0.18 |
+| `glass_break` | 14 | 0.22 | 0.26 | **0.31** |
+| `tire_skid` | 18 | **0.43** | 0.42 | 0.39 |
+| `debris` | 43 | **0.36** | 0.06 | 0.00 |
+| `horn` | 213 | **0.59** | 0.56 | 0.50 |
+| `siren` | 41 | 0.30 | 0.35 | **0.41** |
+| `alarm_beep` | 133 | 0.44 | **0.58** | 0.47 |
+| `train` | 60 | **0.28** | 0.24 | 0.18 |
+| `scream_shout` | 155 | **0.34** | 0.28 | 0.29 |
+| `dog` | 13 | 0.18 | **0.29** | 0.17 |
+| `door` | 40 | **0.17** | 0.08 | 0.07 |
+| `click_mech` | 168 | **0.25** | 0.04 | 0.05 |
+| `engine` | 253 | **0.23** | 0.11 | 0.10 |
+| `vehicle_pass` | 59 | **0.15** | 0.04 | 0.01 |
+| `traffic` | 3790 | **0.64** | 0.23 | 0.17 |
+| `water` | 45 | **0.13** | 0.10 | 0.05 |
+| `wind_rain` | 2014 | 0.55 | **0.55** | 0.40 |
+| `music` | 3316 | **0.69** | 0.64 | 0.60 |
+| `hum` | 349 | **0.16** | 0.12 | 0.14 |
+| `incident` | 143 | **0.48** | 0.00 | 0.00 |
+
+</details>
 
 ## Performance
 
