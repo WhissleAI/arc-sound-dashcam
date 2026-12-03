@@ -1,0 +1,126 @@
+{
+ "_note": "An alternative AudioSet mapping (classes as in MIT/ast-finetuned-audioset-10-10-0.4593 id2label). A category's score = max over its classes. 'incident' has no AudioSet class: it is the max over the crash-sound categories listed under _derived.",
+ "crash_impact": [
+  "Smash, crash",
+  "Bang",
+  "Explosion",
+  "Boom",
+  "Thump, thud",
+  "Breaking",
+  "Crushing"
+ ],
+ "glass_break": [
+  "Glass",
+  "Shatter"
+ ],
+ "tire_skid": [
+  "Skidding",
+  "Tire squeal",
+  "Squeal"
+ ],
+ "debris": [
+  "Scrape",
+  "Rattle",
+  "Clatter",
+  "Crumpling, crinkling"
+ ],
+ "horn": [
+  "Vehicle horn, car horn, honking",
+  "Air horn, truck horn"
+ ],
+ "siren": [
+  "Siren",
+  "Emergency vehicle",
+  "Police car (siren)",
+  "Ambulance (siren)",
+  "Fire engine, fire truck (siren)",
+  "Civil defense siren"
+ ],
+ "alarm_beep": [
+  "Car alarm",
+  "Reversing beeps",
+  "Beep, bleep",
+  "Alarm",
+  "Chime",
+  "Ding",
+  "Buzzer"
+ ],
+ "train": [
+  "Train",
+  "Rail transport",
+  "Train horn",
+  "Train whistle",
+  "Railroad car, train wagon",
+  "Train wheels squealing"
+ ],
+ "scream_shout": [
+  "Screaming",
+  "Shout",
+  "Yell",
+  "Gasp",
+  "Children shouting"
+ ],
+ "dog": [
+  "Bark",
+  "Dog"
+ ],
+ "door": [
+  "Door",
+  "Slam",
+  "Sliding door"
+ ],
+ "click_mech": [
+  "Clicking",
+  "Tick",
+  "Tick-tock",
+  "Mechanisms",
+  "Ratchet, pawl"
+ ],
+ "engine": [
+  "Engine",
+  "Idling",
+  "Accelerating, revving, vroom",
+  "Motorcycle",
+  "Engine starting",
+  "Heavy engine (low frequency)",
+  "Medium engine (mid frequency)",
+  "Light engine (high frequency)"
+ ],
+ "vehicle_pass": [
+  "Car passing by"
+ ],
+ "traffic": [
+  "Traffic noise, roadway noise"
+ ],
+ "thunder": [
+  "Thunder",
+  "Thunderstorm"
+ ],
+ "water": [
+  "Splash, splatter",
+  "Water"
+ ],
+ "wind_rain": [
+  "Wind",
+  "Wind noise (microphone)",
+  "Rain",
+  "Rain on surface",
+  "Raindrop"
+ ],
+ "music": [
+  "Music"
+ ],
+ "hum": [
+  "Hum",
+  "Mains hum",
+  "Buzz"
+ ],
+ "_derived": {
+  "incident": [
+   "crash_impact",
+   "glass_break",
+   "tire_skid",
+   "debris"
+  ]
+ }
+}
