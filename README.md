@@ -210,6 +210,13 @@ videos. 95% intervals are paired bootstrap over videos (2,000 replicates).
 With the decoder settings that ship in `arcsound_meta.json` (tuned on the development split, used for both modes):
 test-v2 0.384 with the camera and 0.338 without; test-v1 0.422 and 0.371.
 
+The test-v1 column above comes from our training scorer, which also has the source videos (for the camera rows).
+**Reproducible from the public dataset alone** (audio only, the dataset card's metric, [`eval/`](eval/README.md)):
+2.0 scores 0.349 and 1.4 0.337 with thresholds tuned two-fold (difference +0.011, 95% CI −0.014 to +0.031: level),
+and 0.385 vs 0.407 with each model's shipped settings (−0.022, CI −0.050 to +0.008). AST, an AudioSet model, scores
+0.211 under the same scoring. On test-v1 without the camera, 2.0 and 1.4 are therefore level; 2.0's gains show on
+test-v2 and with the camera.
+
 Strongest categories with the camera (test-v2): horn 0.64, traffic 0.61, wind/rain 0.57, music 0.53, incident 0.49.
 Weakest: dog 0.09, hum 0.19, glass_break 0.20, thunder 0.20. In loud music or cabin noise (0 dB) scores roughly halve,
 and false alerts double.

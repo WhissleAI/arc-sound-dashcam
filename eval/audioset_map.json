@@ -1,0 +1,121 @@
+{
+ "_note": "AudioSet classes per test-v1 category, from Arc Sound's ontology (the mapping used for the model card comparison). A category's score = max over its classes. 'incident' has no AudioSet class here, so AudioSet models score 0 on it.",
+ "crash_impact": [
+  "Explosion",
+  "Smash, crash",
+  "Bang",
+  "Crushing",
+  "Thump, thud",
+  "Boom"
+ ],
+ "glass_break": [
+  "Glass",
+  "Shatter",
+  "Breaking"
+ ],
+ "tire_skid": [
+  "Skidding",
+  "Tire squeal"
+ ],
+ "debris": [
+  "Scrape",
+  "Rattle",
+  "Clatter",
+  "Crumpling, crinkling"
+ ],
+ "horn": [
+  "Vehicle horn, car horn, honking",
+  "Toot",
+  "Air horn, truck horn"
+ ],
+ "siren": [
+  "Siren",
+  "Police car (siren)",
+  "Ambulance (siren)",
+  "Fire engine, fire truck (siren)",
+  "Civil defense siren"
+ ],
+ "alarm_beep": [
+  "Alarm",
+  "Beep, bleep",
+  "Car alarm",
+  "Reversing beeps"
+ ],
+ "train": [
+  "Train",
+  "Train horn",
+  "Train whistle",
+  "Rail transport",
+  "Railroad car, train wagon"
+ ],
+ "scream_shout": [
+  "Screaming",
+  "Shout",
+  "Yell",
+  "Gasp"
+ ],
+ "dog": [
+  "Dog",
+  "Bark",
+  "Yip",
+  "Bow-wow"
+ ],
+ "door": [
+  "Door",
+  "Slam",
+  "Sliding door"
+ ],
+ "click_mech": [
+  "Clicking",
+  "Tick",
+  "Mechanisms",
+  "Clang"
+ ],
+ "engine": [
+  "Engine",
+  "Idling",
+  "Accelerating, revving, vroom",
+  "Engine starting",
+  "Motorcycle",
+  "Medium engine (mid frequency)",
+  "Heavy engine (low frequency)"
+ ],
+ "vehicle_pass": [
+  "Car passing by",
+  "Truck",
+  "Bus",
+  "Vehicle",
+  "Motor vehicle (road)"
+ ],
+ "traffic": [
+  "Traffic noise, roadway noise",
+  "Outside, urban or manmade"
+ ],
+ "thunder": [
+  "Thunder",
+  "Thunderstorm"
+ ],
+ "water": [
+  "Splash, splatter",
+  "Water",
+  "Gurgling"
+ ],
+ "wind_rain": [
+  "Wind",
+  "Wind noise (microphone)",
+  "Rain",
+  "Raindrop",
+  "Rain on surface"
+ ],
+ "music": [
+  "Music",
+  "Guitar",
+  "Drum",
+  "Song",
+  "Musical instrument"
+ ],
+ "hum": [
+  "Hum",
+  "Rumble"
+ ]
+}
