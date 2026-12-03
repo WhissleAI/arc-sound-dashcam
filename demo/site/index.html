@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arc Sound: audio vs audio + camera</title>
+<style>
+  :root { --bg:#f7f8f7; --card:#fff; --ink:#17201c; --mute:#66706b; --line:#e2e6e3; --a:#3f6fd8; --v:#1e9e78; --hot:#e0573e; }
+  * { box-sizing:border-box } body { margin:0; font:14px/1.45 -apple-system, system-ui, Segoe UI, sans-serif; background:var(--bg); color:var(--ink) }
+  header { padding:18px 24px 6px } h1 { font-size:20px; margin:0 } .sub { color:var(--mute); margin-top:2px }
+  .bar { display:flex; gap:8px; flex-wrap:wrap; padding:10px 24px; align-items:center }
+  button, label.btn { border:1px solid var(--line); background:var(--card); padding:7px 12px; border-radius:8px; cursor:pointer; font:inherit }
+  button.primary { background:var(--ink); color:#fff; border-color:var(--ink) } button:disabled { opacity:.45; cursor:default }
+  input[type=file] { display:none } #stat { color:var(--mute); margin-left:auto; font-variant-numeric:tabular-nums }
+  main { display:grid; grid-template-columns:minmax(280px, 420px) 1fr; gap:16px; padding:8px 24px 24px }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px }
+  video { width:100%; border-radius:8px; background:#0d1210; aspect-ratio:16/9 }
+  .lanes { display:grid; grid-template-columns:1fr 1fr; gap:16px }
+  .lane h2 { font-size:14px; margin:0 0 8px; display:flex; align-items:center; gap:8px } .dot { width:9px; height:9px; border-radius:50% }
+  .row { display:grid; grid-template-columns:96px 1fr; align-items:center; gap:8px; height:18px; margin:1px 0 }
+  .row span { font-size:12px; color:var(--mute); white-space:nowrap; overflow:hidden; text-overflow:ellipsis } .row.on span { color:var(--ink); font-weight:600 }
+  canvas.strip { width:100%; height:14px; border-radius:3px; background:#f1f3f2 }
+  #cam { font-size:12px; color:var(--mute) } #cam b { color:var(--v) }
+  #feed { max-height:260px; overflow:auto; margin-top:10px; font-size:13px; font-variant-numeric:tabular-nums }
+  .ev { display:grid; grid-template-columns:62px 40px 1fr 48px; gap:8px; padding:3px 0; border-bottom:1px solid var(--line) }
+  .tag { font-size:11px; border-radius:4px; padding:0 5px; color:#fff; text-align:center } .tag.a { background:var(--a) } .tag.v { background:var(--v) }
+  .only { color:var(--hot); font-size:11px } .hint { color:var(--mute); font-size:12px; margin-top:8px }
+  @media (max-width:900px) { main { grid-template-columns:1fr } .lanes { grid-template-columns:1fr } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Arc Sound: what the car hears</h1>
+  <div class="sub">Two copies of the same C model on the same audio. One listens only; the other also watches the road camera.</div>
+</header>
+<div class="bar">
+  <label class="btn primary">Play a video file<input id="file" type="file" accept="video/*"></label>
+  <button id="camBtn">Camera + microphone</button>
+  <button id="tabBtn">Share a tab</button>
+  <button id="stopBtn" disabled>Stop</button>
+  <span id="stat">idle</span>
+</div>
+<main>
+  <section class="card">
+    <video id="vid" playsinline controls></video>
+    <div id="cam">camera input: <b>-</b></div>
+    <div id="feed"></div>
+    <div class="hint">Events appear about 1.5 s after they end, when no later audio can change them. "camera only" marks an event the audio-only copy missed.</div>
+  </section>
+  <section class="card lanes">
+    <div class="lane"><h2><span class="dot" style="background:var(--a)"></span>Audio only</h2><div id="laneA"></div></div>
+    <div class="lane"><h2><span class="dot" style="background:var(--v)"></span>Audio + camera <small id="vnote" style="color:var(--mute);font-weight:400"></small></h2><div id="laneV"></div></div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const SPAN = 300;                       // frames on screen (30 s at 10 Hz)
+let ws, actx, node, stream, grabT, cats = [], thr = {}, hasVideo = false;
+let P = { a: [], v: [] }, cam = [], k1 = 0, strips = { a: {}, v: {} }, evs = { a: [], v: [] };
+
+function lanes() {
+  for (const [m, el] of [['a', $('laneA')], ['v', $('laneV')]]) {
+    el.innerHTML = '';
+    for (const c of cats) {
+      const r = document.createElement('div'); r.className = 'row'; r.id = `r${m}_${c}`;
+      r.innerHTML = `<span title="${c}">${c.replace('_', ' ')}</span><canvas class="strip" width="${SPAN}" height="14"></canvas>`;
+      el.appendChild(r); strips[m][c] = r.querySelector('canvas').getContext('2d');
+    }
+  }
+}
+
+function draw() {
+  for (const m of ['a', 'v']) {
+    const rows = P[m]; if (!rows.length) continue;
+    const n = rows.length, s0 = Math.max(0, n - SPAN), col = m === 'a' ? [63, 111, 216] : [30, 158, 120];
+    cats.forEach((c, j) => {
+      const g = strips[m][c]; g.clearRect(0, 0, SPAN, 14);
+      for (let i = s0; i < n; i++) {
+        const p = rows[i][j]; if (p < 0.03) continue;
+        g.fillStyle = `rgba(${col},${Math.min(1, p / Math.max(thr[c], 0.05)) * 0.9})`; g.fillRect(i - s0, 0, 1, 14);
+        if (p >= thr[c]) { g.fillStyle = `rgb(${col})`; g.fillRect(i - s0, 11, 1, 3); }
+      }
+      if (m === 'v' && cam.length) for (let i = s0; i < n; i++) if (!cam[i]) { g.fillStyle = 'rgba(0,0,0,.08)'; g.fillRect(i - s0, 0, 1, 2); }
+    });
+  }
+  requestAnimationFrame(draw);
+}
+
+function addEvent(e) {
+  const mine = evs[e.mode], other = evs[e.mode === 'a' ? 'v' : 'a'];
+  mine.push(e);
+  const near = other.some(o => o.category === e.category && Math.abs(o.start - e.start) < 1.5);
+  const d = document.createElement('div'); d.className = 'ev';
+  d.innerHTML = `<span>${e.start.toFixed(1)} s</span><span class="tag ${e.mode}">${e.mode === 'a' ? 'audio' : '+cam'}</span>` +
+    `<span>${e.category.replace('_', ' ')} ${e.mode === 'v' && hasVideo && !near ? '<span class="only">camera only</span>' : ''}</span><span>${e.score.toFixed(2)}</span>`;
+  $('feed').prepend(d);
+}
+
+function onMsg(m) {
+  if (m.type === 'hello') {
+    cats = m.cats; thr = m.thr; hasVideo = m.video; lanes();
+    $('vnote').textContent = hasVideo ? '' : '(server started without the image encoder)';
+  } else if (m.type === 'p') {
+    for (let i = 0; i < m.a.length; i++) { P.a[m.k0 + i] = m.a[i]; if (m.v) P.v[m.k0 + i] = m.v[i]; if (m.cam) cam[m.k0 + i] = m.cam[i]; }
+    k1 = m.k0 + m.a.length;
+    const lastCam = m.cam && m.cam.length ? m.cam[m.cam.length - 1] : 0;
+    $('cam').innerHTML = `camera input: <b style="color:${lastCam ? 'var(--v)' : 'var(--mute)'}">${hasVideo ? (lastCam ? 'yes' : 'no') : 'off'}</b>`;
+  } else if (m.type === 'ev') addEvent(m);
+  else if (m.type === 'on') {
+    for (const md of ['a', 'v']) for (const c of cats) { const r = $(`r${md}_${c}`); if (r) r.classList.toggle('on', (m[md] || []).includes(c)); }
+  } else if (m.type === 'stat') {
+    $('stat').textContent = `${m.audio_s} s audio · ${m.frames} frames` + (hasVideo ? ` · image encoder ${m.enc_ms} ms · camera lag ${m.lag_frames} frames` : '');
+  }
+}
+
+const WORKLET = `class Tap extends AudioWorkletProcessor { constructor(){super(); this.b=new Float32Array(1600); this.n=0; this.t=0}
+  process(i){ const x=i[0][0]; if(!x) return true; for(let k=0;k<x.length;k++){ if(this.n===0) this.t=currentTime+k/sampleRate;
+    this.b[this.n++]=x[k]; if(this.n===1600){ this.port.postMessage({pcm:this.b.slice(), t:this.t}); this.n=0 } } return true } }
+  registerProcessor('tap', Tap);`;
+
+async function start(ms, videoEl) {
+  stop(); P = { a: [], v: [] }; cam = []; evs = { a: [], v: [] }; $('feed').innerHTML = '';
+  stream = ms;
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  ws = new WebSocket(`${proto}://${location.host}/ws`); ws.binaryType = 'arraybuffer';
+  ws.onmessage = e => onMsg(JSON.parse(e.data)); ws.onclose = () => { $('stat').textContent += ' · disconnected' };
+  await new Promise(r => ws.onopen = r);
+  actx = new AudioContext({ sampleRate: 16000 });
+  await actx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' })));
+  const src = actx.createMediaStreamSource(ms); node = new AudioWorkletNode(actx, 'tap'); src.connect(node);
+  node.port.onmessage = e => {
+    if (!ws || ws.readyState !== 1) return; const { pcm, t } = e.data;
+    const b = new ArrayBuffer(9 + pcm.byteLength), dv = new DataView(b); dv.setUint8(0, 1); dv.setFloat64(1, t, true);
+    new Uint8Array(b, 9).set(new Uint8Array(pcm.buffer)); ws.send(b);
+  };
+  if (ms.getVideoTracks().length) {
+    const v = videoEl || $('vid'); if (!videoEl) { v.srcObject = ms; v.muted = true; await v.play(); }
+    const cv = document.createElement('canvas'); cv.width = 320; cv.height = 180; const g = cv.getContext('2d');
+    grabT = setInterval(() => {
+      if (!ws || ws.readyState !== 1 || v.readyState < 2 || v.paused || ws.bufferedAmount > 2e6) return;
+      const t = actx.currentTime; g.drawImage(v, 0, 0, cv.width, cv.height);
+      cv.toBlob(bl => bl && bl.arrayBuffer().then(ab => {
+        const b = new Uint8Array(9 + ab.byteLength), dv = new DataView(b.buffer); dv.setUint8(0, 2); dv.setFloat64(1, t, true);
+        b.set(new Uint8Array(ab), 9); ws && ws.readyState === 1 && ws.send(b);
+      }), 'image/jpeg', 0.85);
+    }, 100);
+  }
+  $('stopBtn').disabled = false;
+}
+
+function stop() {
+  if (grabT) clearInterval(grabT); grabT = null; if (ws) ws.close(); ws = null; if (actx) actx.close(); actx = null;
+  if (stream && !stream._file) stream.getTracks().forEach(t => t.stop()); stream = null; $('stopBtn').disabled = true;
+}
+
+$('file').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return; const v = $('vid'); stop();
+  v.srcObject = null; v.src = URL.createObjectURL(f); v.muted = false; await v.play();
+  const ms = v.captureStream ? v.captureStream() : v.mozCaptureStream(); ms._file = true;
+  v.onended = () => setTimeout(stop, 2500);   // let the last events finish
+  start(ms, v);
+};
+$('camBtn').onclick = async () => start(await navigator.mediaDevices.getUserMedia({
+  video: { width: 640, height: 360, frameRate: 15 }, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }));
+$('tabBtn').onclick = async () => start(await navigator.mediaDevices.getDisplayMedia({
+  video: { frameRate: 15 }, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, systemAudio: 'include' }));
+$('stopBtn').onclick = stop;
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>

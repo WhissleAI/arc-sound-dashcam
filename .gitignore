@@ -1,4 +1,4 @@
-build/
 model/
 __pycache__/
 *.f32
+build*/

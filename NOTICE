@@ -6,3 +6,7 @@ Copyright (c) 2026 Whissle Inc. Licensed under the Creative Commons Attribution-
 Third-party components keep their own licences:
 
 - cJSON 1.7.19 (third_party/cjson), MIT License, see third_party/cjson/LICENSE.
+- DINOv2-small (facebook/dinov2-small) image-encoder weights, converted to float16 in arcsound_vision.safetensors:
+  Copyright (c) Meta Platforms, Inc. and affiliates, Apache License 2.0
+  (https://github.com/facebookresearch/dinov2, https://www.apache.org/licenses/LICENSE-2.0). The weights are used
+  unchanged apart from the number format; the encoder code in src/arcsound_vision.c is Whissle's.
