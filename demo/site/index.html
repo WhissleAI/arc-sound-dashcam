@@ -87,13 +87,15 @@ function draw() {
 }
 
 function addEvent(e) {
-  const mine = evs[e.mode], other = evs[e.mode === 'a' ? 'v' : 'a'];
-  mine.push(e);
-  const near = other.some(o => o.category === e.category && Math.abs(o.start - e.start) < 1.5);
+  evs[e.mode].push(e);
   const d = document.createElement('div'); d.className = 'ev';
   d.innerHTML = `<span>${e.start.toFixed(1)} s</span><span class="tag ${e.mode}">${e.mode === 'a' ? 'audio' : '+cam'}</span>` +
-    `<span>${e.category.replace('_', ' ')} ${e.mode === 'v' && hasVideo && !near ? '<span class="only">camera only</span>' : ''}</span><span>${e.score.toFixed(2)}</span>`;
+    `<span>${e.category.replace('_', ' ')} <span class="only"></span></span><span>${e.score.toFixed(2)}</span>`;
   $('feed').prepend(d);
+  // "camera only": no audio-only event of the same category within 1.5 s, checked once both streams had time to report
+  if (e.mode === 'v' && hasVideo) setTimeout(() => {
+    if (!evs.a.some(o => o.category === e.category && Math.abs(o.start - e.start) < 1.5)) d.querySelector('.only').textContent = 'camera only';
+  }, 3000);
 }
 
 function onMsg(m) {
@@ -109,6 +111,7 @@ function onMsg(m) {
   else if (m.type === 'on') {
     for (const md of ['a', 'v']) for (const c of cats) { const r = $(`r${md}_${c}`); if (r) r.classList.toggle('on', (m[md] || []).includes(c)); }
   } else if (m.type === 'stat') {
+    if (actx && actx.state === 'suspended') { $('stat').textContent = 'click anywhere to start the audio'; return; }
     $('stat').textContent = `${m.audio_s} s audio · ${m.frames} frames` + (hasVideo ? ` · image encoder ${m.enc_ms} ms · camera lag ${m.lag_frames} frames` : '');
   }
 }
@@ -118,14 +121,20 @@ const WORKLET = `class Tap extends AudioWorkletProcessor { constructor(){super()
     this.b[this.n++]=x[k]; if(this.n===1600){ this.port.postMessage({pcm:this.b.slice(), t:this.t}); this.n=0 } } return true } }
   registerProcessor('tap', Tap);`;
 
+// The audio context must be created inside the click (browsers keep contexts made later suspended)
+function prime() {
+  if (!actx || actx.state === 'closed') actx = new AudioContext({ sampleRate: 16000 });
+  actx.resume(); return actx;
+}
+document.addEventListener('click', () => { if (actx && actx.state === 'suspended') actx.resume(); });
+
 async function start(ms, videoEl) {
-  stop(); P = { a: [], v: [] }; cam = []; evs = { a: [], v: [] }; $('feed').innerHTML = '';
-  stream = ms;
+  stop(true); P = { a: [], v: [] }; cam = []; evs = { a: [], v: [] }; $('feed').innerHTML = '';
+  stream = ms; prime();
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   ws = new WebSocket(`${proto}://${location.host}/ws`); ws.binaryType = 'arraybuffer';
   ws.onmessage = e => onMsg(JSON.parse(e.data)); ws.onclose = () => { $('stat').textContent += ' · disconnected' };
   await new Promise(r => ws.onopen = r);
-  actx = new AudioContext({ sampleRate: 16000 });
   await actx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' })));
   const src = actx.createMediaStreamSource(ms); node = new AudioWorkletNode(actx, 'tap'); src.connect(node);
   node.port.onmessage = e => {
@@ -148,22 +157,24 @@ async function start(ms, videoEl) {
   $('stopBtn').disabled = false;
 }
 
-function stop() {
-  if (grabT) clearInterval(grabT); grabT = null; if (ws) ws.close(); ws = null; if (actx) actx.close(); actx = null;
+function stop(keepAudio) {
+  if (grabT) clearInterval(grabT); grabT = null; if (ws) ws.close(); ws = null;
+  if (node) node.disconnect(); node = null;
+  if (actx && !keepAudio) { actx.close(); actx = null; }
   if (stream && !stream._file) stream.getTracks().forEach(t => t.stop()); stream = null; $('stopBtn').disabled = true;
 }
 
 $('file').onchange = async e => {
-  const f = e.target.files[0]; if (!f) return; const v = $('vid'); stop();
+  const f = e.target.files[0]; if (!f) return; const v = $('vid'); stop(); prime();
   v.srcObject = null; v.src = URL.createObjectURL(f); v.muted = false; await v.play();
   const ms = v.captureStream ? v.captureStream() : v.mozCaptureStream(); ms._file = true;
   v.onended = () => setTimeout(stop, 2500);   // let the last events finish
   start(ms, v);
 };
-$('camBtn').onclick = async () => start(await navigator.mediaDevices.getUserMedia({
-  video: { width: 640, height: 360, frameRate: 15 }, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }));
-$('tabBtn').onclick = async () => start(await navigator.mediaDevices.getDisplayMedia({
-  video: { frameRate: 15 }, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, systemAudio: 'include' }));
+$('camBtn').onclick = async () => { prime(); start(await navigator.mediaDevices.getUserMedia({
+  video: { width: 640, height: 360, frameRate: 15 }, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } })); };
+$('tabBtn').onclick = async () => { prime(); start(await navigator.mediaDevices.getDisplayMedia({
+  video: { frameRate: 15 }, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, systemAudio: 'include' })); };
 $('stopBtn').onclick = stop;
 requestAnimationFrame(draw);
 </script>
